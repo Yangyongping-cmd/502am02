@@ -3,7 +3,22 @@
 """
 import os
 from dataclasses import dataclass, field
-from typing import List, Optional
+from enum import Enum
+from typing import List, Optional, Dict, Any
+
+
+class SerializationProtocol(Enum):
+    """序列化协议"""
+    CBOR = "cbor"
+    MSGPACK = "msgpack"
+    JSON = "json"
+
+
+class CircuitBreakerState(Enum):
+    """熔断器状态"""
+    CLOSED = "closed"
+    OPEN = "open"
+    HALF_OPEN = "half_open"
 
 
 @dataclass
@@ -46,6 +61,42 @@ class SelfHealingConfig:
 
 
 @dataclass
+class CircuitBreakerConfig:
+    """熔断器配置"""
+    enabled: bool = True
+    failure_threshold: int = 5
+    recovery_timeout_seconds: float = 30.0
+    success_threshold_in_half_open: int = 3
+    timeout_seconds: float = 10.0
+    ignore_exceptions: List[str] = field(default_factory=list)
+
+
+@dataclass
+class SecurityConfig:
+    """安全配置"""
+    serialization_protocol: SerializationProtocol = SerializationProtocol.CBOR
+    enable_strict_type_checking: bool = True
+    allow_unsafe_types: bool = False
+    
+    allowed_wasm_types: List[str] = field(default_factory=lambda: [
+        'int', 'float', 'bool', 'bytes', 'str', 'list[int]', 'list[float]'
+    ])
+
+
+@dataclass
+class RustExtensionConfig:
+    """Rust扩展配置"""
+    preload_enabled: bool = True
+    runtime_dynamic_import_allowed: bool = False
+    
+    whitelist_extensions: List[str] = field(default_factory=list)
+    extension_configs: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    
+    max_extension_memory_mb: int = 512
+    enable_extension_sandbox: bool = True
+
+
+@dataclass
 class OffloadingConfig:
     """任务卸载配置"""
     enable_wasm_offloading: bool = True
@@ -54,6 +105,10 @@ class OffloadingConfig:
     rust_extension_path: Optional[str] = None
     computational_threshold_ms: float = 100.0
     offloading_policy: str = "automatic"
+    
+    security: SecurityConfig = field(default_factory=SecurityConfig)
+    rust_extension: RustExtensionConfig = field(default_factory=RustExtensionConfig)
+    circuit_breaker: CircuitBreakerConfig = field(default_factory=CircuitBreakerConfig)
 
 
 @dataclass
@@ -82,5 +137,25 @@ def load_config() -> SystemConfig:
     
     if os.environ.get("LOG_LEVEL"):
         config.log_level = os.environ["LOG_LEVEL"]
+    
+    if os.environ.get("SERIALIZATION_PROTOCOL"):
+        protocol_str = os.environ["SERIALIZATION_PROTOCOL"].upper()
+        config.offloading.security.serialization_protocol = SerializationProtocol[protocol_str]
+    
+    if os.environ.get("RUST_EXTENSION_WHITELIST"):
+        whitelist_str = os.environ["RUST_EXTENSION_WHITELIST"]
+        config.offloading.rust_extension.whitelist_extensions = [
+            x.strip() for x in whitelist_str.split(",")
+        ]
+    
+    if os.environ.get("CIRCUIT_BREAKER_FAILURE_THRESHOLD"):
+        config.offloading.circuit_breaker.failure_threshold = int(
+            os.environ["CIRCUIT_BREAKER_FAILURE_THRESHOLD"]
+        )
+    
+    if os.environ.get("CIRCUIT_BREAKER_RECOVERY_TIMEOUT"):
+        config.offloading.circuit_breaker.recovery_timeout_seconds = float(
+            os.environ["CIRCUIT_BREAKER_RECOVERY_TIMEOUT"]
+        )
     
     return config
